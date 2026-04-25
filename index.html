@@ -1,0 +1,230 @@
+<!doctype html>
+<html>
+  <head>
+    <title>Smart Water</title>
+    <link
+      href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css"
+      rel="stylesheet"
+    />
+    <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
+  </head>
+
+  <body class="bg-dark text-white">
+    <div class="container mt-4">
+      <h2 class="text-center">Smart Water System</h2>
+
+      <div class="row mt-4">
+        <!-- SENSOR -->
+        <div class="col-md-4">
+          <div class="card bg-secondary p-3">
+            <h5>Sensor</h5>
+            <p>Level: <b id="level">-</b></p>
+            <p>Percent: <b id="percent">-</b>%</p>
+            <p>Distance: <b id="distance">-</b> cm</p>
+            <p>Mode: <b id="mode">-</b></p>
+            <p>Pump: <b id="pump">-</b></p>
+          </div>
+        </div>
+
+        <!-- CONTROL -->
+        <div class="col-md-4">
+          <div class="card bg-secondary p-3">
+            <h5>Control</h5>
+
+            <button class="btn btn-success w-100 mb-2" onclick="setAuto(true)">
+              AUTO
+            </button>
+            <button class="btn btn-danger w-100 mb-2" onclick="setAuto(false)">
+              MANUAL
+            </button>
+
+            <hr />
+
+            <button class="btn btn-primary w-100 mb-2" onclick="setPump(true)">
+              PUMP ON
+            </button>
+            <button class="btn btn-warning w-100" onclick="setPump(false)">
+              PUMP OFF
+            </button>
+          </div>
+        </div>
+
+        <!-- CONTAINER -->
+        <div class="col-md-4">
+          <div class="card bg-secondary p-3">
+            <h5>Wadah</h5>
+
+            <select id="containerSelect" class="form-select mb-2"></select>
+
+            <input
+              id="name"
+              class="form-control mb-2"
+              placeholder="Nama Wadah"
+            />
+            <input
+              id="location"
+              class="form-control mb-2"
+              placeholder="Lokasi"
+            />
+
+            <button class="btn btn-warning w-100 mb-2" onclick="calibrate()">
+              Ambil Tinggi Sensor
+            </button>
+            <button class="btn btn-info w-100" onclick="saveContainer()">
+              Tambah Wadah
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- LOG -->
+      <div class="card bg-secondary p-3 mt-3">
+        <h5>Realtime Log</h5>
+        <div
+          id="logBox"
+          style="
+            height: 200px;
+            overflow: auto;
+            background: black;
+            padding: 10px;
+            font-family: monospace;
+          "
+        ></div>
+      </div>
+    </div>
+
+    <script>
+      // ================= CONFIG =================
+      const API =
+        "https://69a2b5e7be843d692bd20a00.mockapi.io/api/v1/containers/";
+      const client = mqtt.connect(
+        "wss://sayajuli:rUxgZc5DcZZUsAUC@sayajuli.cloud.shiftr.io",
+        {
+          username: "sayajuli",
+          password: "rUxgZc5DcZZUsAUC",
+        },
+      );
+
+      let autoMode = true;
+      let currentHeight = 0;
+
+      // ================= MQTT =================
+      client.on("connect", () => {
+        client.subscribe("water/data");
+        client.subscribe("water/calibrated");
+      });
+
+      client.on("message", (topic, msg) => {
+        let d = JSON.parse(msg.toString());
+
+        if (topic === "water/data") {
+          updateUI(d);
+          addLog(d);
+        }
+
+        if (topic === "water/calibrated") {
+          currentHeight = d.height;
+          alert("Tinggi terdeteksi: " + currentHeight + " cm");
+        }
+      });
+
+      // ================= UI =================
+      function updateUI(d) {
+        level.innerText = d.level;
+        percent.innerText = d.percent;
+        distance.innerText = d.distance;
+        mode.innerText = d.auto ? "AUTO" : "MANUAL";
+        pump.innerText = d.pump ? "ON" : "OFF";
+
+        // warna level
+        level.className = "";
+        if (d.level === "LOW") level.classList.add("text-danger");
+        if (d.level === "MEDIUM") level.classList.add("text-warning");
+        if (d.level === "FULL") level.classList.add("text-success");
+      }
+
+      // ================= CONTROL =================
+      function setAuto(val) {
+        autoMode = val;
+        client.publish("water/control", JSON.stringify({ auto: val }));
+      }
+
+      function setPump(val) {
+        client.publish(
+          "water/control",
+          JSON.stringify({
+            auto: autoMode,
+            pump: val,
+          }),
+        );
+      }
+
+      // ================= LOG =================
+      function addLog(d) {
+        let box = document.getElementById("logBox");
+        let time = new Date().toLocaleTimeString();
+
+        let log = `[${time}] ${d.level} | ${d.percent}% | ${d.distance}cm | Pump:${d.pump}\n`;
+
+        box.innerText += log;
+        box.scrollTop = box.scrollHeight;
+      }
+
+      // ================= CONTAINER =================
+      function loadContainers() {
+        fetch(API)
+          .then((res) => res.json())
+          .then((data) => {
+            containerSelect.innerHTML = "";
+            data.forEach((c) => {
+              containerSelect.innerHTML += `<option value="${c.id}">${c.name}</option>`;
+            });
+          });
+      }
+
+      // pilih wadah
+      containerSelect.addEventListener("change", () => {
+        client.publish(
+          "water/control",
+          JSON.stringify({
+            container: containerSelect.value,
+          }),
+        );
+      });
+
+      // tambah wadah
+      function saveContainer() {
+        if (currentHeight <= 0) {
+          alert("Ambil tinggi dulu!");
+          return;
+        }
+
+        fetch(API, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            name: document.getElementById("name").value,
+            location: document.getElementById("location").value,
+            height: currentHeight,
+          }),
+        }).then(() => {
+          alert("Wadah berhasil ditambah!");
+          loadContainers();
+        });
+      }
+
+      // calibrate
+      function calibrate() {
+        client.publish(
+          "water/control",
+          JSON.stringify({
+            calibrate: true,
+          }),
+        );
+      }
+
+      // init
+      loadContainers();
+    </script>
+  </body>
+</html>
